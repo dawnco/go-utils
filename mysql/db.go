@@ -28,6 +28,52 @@ func (s *Db) Insert(tableName string, data any) (sql.Result, error) {
 
 }
 
+// InsertDuplicate 实现 INSERT INTO ... ON DUPLICATE KEY UPDATE
+func (s *Db) InsertDuplicate(tableName string, data map[string]any, idx []string) (sql.Result, error) {
+	// 构造插入语句
+	var columns []string
+	var placeholders []string
+	var values []any
+
+	// 收集所有字段用于插入
+	for key, value := range data {
+		columns = append(columns, key)
+		placeholders = append(placeholders, "?")
+		values = append(values, value)
+	}
+
+	idxMap := make(map[string]bool)
+
+	for key := range idx {
+		idxMap[idx[key]] = true
+	}
+
+	// 构造 ON DUPLICATE KEY UPDATE 子句
+	// 除了自增主键外，其他字段都参与更新
+	var updateClauses []string
+	for key := range data {
+		// 跳过可能的自增主键字段（通常命名为id）
+		_, exists := idxMap[key]
+		if !exists {
+			updateClauses = append(updateClauses, fmt.Sprintf("%s = VALUES(%s)", key, key))
+		}
+	}
+
+	// 如果没有需要更新的字段，则只做插入操作
+	if len(updateClauses) == 0 {
+		// 回退到普通插入
+		return s.insertMap(tableName, data)
+	}
+
+	query := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s) ON DUPLICATE KEY UPDATE %s",
+		tableName,
+		strings.Join(columns, ","),
+		strings.Join(placeholders, ","),
+		strings.Join(updateClauses, ", "))
+
+	return s.Exec(query, values...)
+}
+
 // 批量插入
 func (s *Db) InsertBatch(tableName string, data []map[string]any) (sql.Result, error) {
 	if len(data) == 0 {
